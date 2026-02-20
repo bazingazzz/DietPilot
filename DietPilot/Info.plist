@@ -2,9 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>remote-notification</string>
-	</array>
+    <key>NSCameraUsageDescription</key>
+    <string>DietPilot 需要使用相机拍摄食物照片，通过 AI 识别食物热量和营养成分。</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>DietPilot 需要访问相册，让您选择已有的食物照片进行 AI 识别。</string>
 </dict>
 </plist>
