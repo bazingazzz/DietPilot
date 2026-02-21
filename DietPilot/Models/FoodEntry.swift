@@ -34,7 +34,7 @@ enum MealType: String, Codable, CaseIterable {
 
     var systemImageName: String {
         switch self {
-        case .breakfast: return "sun.rise.fill"
+        case .breakfast: return "sunrise.fill"
         case .lunch:     return "sun.max.fill"
         case .dinner:    return "moon.fill"
         case .snack:     return "leaf.fill"
@@ -52,6 +52,7 @@ final class FoodEntry {
     var mealType: String = MealType.breakfast.rawValue
     var date: Date = Date()
     var note: String = ""
+    var servingWeight: Double = 100.0
 
     init() {}
 

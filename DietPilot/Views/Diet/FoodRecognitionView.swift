@@ -24,9 +24,11 @@ struct FoodRecognitionView: View {
 
     let image: UIImage
     var defaultMealType: MealType
+    var onSaved: (() -> Void)? = nil
 
     @State private var state: RecognitionState = .analyzing
     @State private var selectedMealType: MealType
+    @State private var editedWeight: String = "100"
     // 可编辑字段
     @State private var editedName: String = ""
     @State private var editedCalories: String = ""
@@ -34,9 +36,10 @@ struct FoodRecognitionView: View {
     @State private var editedFat: String = ""
     @State private var editedCarb: String = ""
 
-    init(image: UIImage, defaultMealType: MealType = .breakfast) {
+    init(image: UIImage, defaultMealType: MealType = .breakfast, onSaved: (() -> Void)? = nil) {
         self.image = image
         self.defaultMealType = defaultMealType
+        self.onSaved = onSaved
         _selectedMealType = State(initialValue: defaultMealType)
     }
 
@@ -70,173 +73,194 @@ struct FoodRecognitionView: View {
     // MARK: - 识别中状态
 
     private var analyzingView: some View {
-        VStack(spacing: 32) {
-            Spacer()
+        VStack(spacing: 0) {
+            // 食物图片预览（带扫描动画）
+            ZStack {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 320)
+                    .clipped()
+                    .overlay(
+                        Color.black.opacity(0.15)
+                    )
 
-            // 食物图片预览（模糊处理）
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 200, height: 200)
-                .clipShape(RoundedRectangle(cornerRadius: 24))
-                .blur(radius: 2)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24)
-                        .fill(.ultraThinMaterial)
-                )
-                .shadow(color: .black.opacity(0.1), radius: 20, y: 8)
+                // 扫描线动画
+                AnalyzingScanLine()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 320)
+                    .clipped()
 
-            VStack(spacing: 12) {
-                // 动态加载点
-                HStack(spacing: 6) {
-                    ForEach(0..<3) { i in
-                        AnimatedDot(delay: Double(i) * 0.2)
+                // AI 识别指示
+                VStack(spacing: 16) {
+                    // 动态加载点
+                    HStack(spacing: 6) {
+                        ForEach(0..<3) { i in
+                            AnimatedDot(delay: Double(i) * 0.2)
+                        }
                     }
+
+                    Text("AI 正在识别食物...")
+                        .font(.system(.title3, design: .rounded, weight: .semibold))
+                        .foregroundColor(.white)
+
+                    Text("分析热量与营养成分")
+                        .font(.subheadline)
+                        .foregroundColor(.white.opacity(0.7))
                 }
-
-                Text("AI 正在识别食物...")
-                    .font(.system(.title3, design: .rounded, weight: .medium))
-
-                Text("分析热量与营养成分")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                .padding(24)
+                .background(
+                    RoundedRectangle(cornerRadius: 20)
+                        .fill(.ultraThinMaterial)
+                        .shadow(color: .black.opacity(0.2), radius: 16, y: 4)
+                )
             }
 
             Spacer()
         }
-        .padding()
     }
 
     // MARK: - 识别结果状态
 
     private func resultView(result: FoodRecognitionResult) -> some View {
         ScrollView {
-            VStack(spacing: 20) {
-
-                // 食物图片 + 识别标签
-                ZStack(alignment: .bottomLeading) {
+            VStack(spacing: 0) {
+                // 食物图片
+                ZStack(alignment: .topLeading) {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
                         .frame(maxWidth: .infinity)
-                        .frame(height: 220)
-                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .frame(height: 260)
+                        .clipped()
 
-                    // 置信度徽章
-                    HStack(spacing: 4) {
-                        Image(systemName: result.confidence >= 0.7 ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                            .font(.caption)
-                        Text(result.confidence >= 0.7 ? "识别成功" : "建议核对")
-                            .font(.caption)
-                            .fontWeight(.medium)
+                    // 置信度徽章（右上角）
+                    VStack {
+                        HStack {
+                            Spacer()
+                            HStack(spacing: 4) {
+                                Image(systemName: result.confidence >= 0.7 ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                                    .font(.caption2)
+                                Text(String(format: "%.0f%%", result.confidence * 100))
+                                    .font(.system(.caption2, design: .rounded, weight: .bold))
+                            }
+                            .foregroundStyle(result.confidence >= 0.7 ? .green : .orange)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(12)
+                        }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(12)
                 }
 
-                // 食物名称（可编辑）
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("食物名称")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                        .tracking(0.5)
-                    TextField("食物名称", text: $editedName)
-                        .font(.system(.title2, design: .rounded, weight: .bold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                // 内容区域
+                VStack(spacing: 20) {
+                    // 餐次标签 + 食物名称 + 份量
+                    VStack(alignment: .leading, spacing: 12) {
+                        // 餐次标签
+                        Text(selectedMealType.displayName)
+                            .font(.system(.caption, design: .rounded, weight: .bold))
+                            .foregroundStyle(mealTypeColor(selectedMealType))
+                            .textCase(.uppercase)
+                            .tracking(0.8)
+
+                        // 食物名称 + 重量
+                        HStack(alignment: .center) {
+                            TextField("食物名称", text: $editedName)
+                                .font(.system(.title2, design: .rounded, weight: .bold))
+
+                            Spacer()
+
+                            // 重量输入胶囊
+                            HStack(spacing: 2) {
+                                TextField("100", text: $editedWeight)
+                                    .font(.system(.body, design: .rounded, weight: .bold))
+                                    .keyboardType(.numberPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .frame(width: 44)
+                                Text("g")
+                                    .font(.system(.caption, design: .rounded, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(
+                                Capsule()
+                                    .fill(Color(.secondarySystemGroupedBackground))
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 20)
+
+                    // 营养成分卡片（2x2 网格）
+                    nutritionGrid
+                        .padding(.horizontal, 20)
+
+                    // 描述文字
+                    if !result.description.isEmpty {
+                        Text(result.description)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20)
+                    }
+
+                    // 餐次选择
+                    mealTypePicker
+                        .padding(.horizontal, 20)
+
+                    // 操作按钮
+                    actionButtons
+                        .padding(.horizontal, 20)
+
+                    Spacer(minLength: 20)
                 }
-
-                // 描述文字
-                if !result.description.isEmpty {
-                    Text(result.description)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
-                }
-
-                // 热量大数字卡片
-                calorieEditCard
-
-                // 三大营养素编辑
-                macroEditGrid
-
-                // 餐次选择
-                mealTypePicker
-
-                // 操作按钮
-                actionButtons
-
-                Spacer(minLength: 20)
             }
-            .padding()
         }
     }
 
-    // MARK: - 热量编辑卡片
+    // MARK: - 营养成分网格
 
-    private var calorieEditCard: some View {
-        VStack(spacing: 8) {
-            Text("热量")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
-                .tracking(0.5)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private var nutritionGrid: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                NutritionCard(
+                    icon: "flame.fill",
+                    color: .orange,
+                    value: $editedCalories,
+                    unit: "kcal",
+                    label: "热量"
+                )
 
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                TextField("0", text: $editedCalories)
-                    .font(.system(size: 52, weight: .black, design: .rounded))
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.5)
-                Text("kcal")
-                    .font(.system(.title3, design: .rounded))
-                    .foregroundStyle(.secondary)
+                NutritionCard(
+                    icon: "figure.strengthtraining.traditional",
+                    color: .blue,
+                    value: $editedProtein,
+                    unit: "g",
+                    label: "蛋白质"
+                )
             }
-            .frame(maxWidth: .infinity)
-        }
-        .padding(20)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-        .shadow(color: .black.opacity(0.04), radius: 8, y: 2)
-    }
 
-    // MARK: - 三大营养素编辑网格
+            HStack(spacing: 12) {
+                NutritionCard(
+                    icon: "leaf.fill",
+                    color: Color(red: 0.2, green: 0.78, blue: 0.35),
+                    value: $editedCarb,
+                    unit: "g",
+                    label: "碳水"
+                )
 
-    private var macroEditGrid: some View {
-        HStack(spacing: 12) {
-            macroCell(label: "蛋白质", unit: "g", color: .blue, value: $editedProtein)
-            macroCell(label: "脂肪", unit: "g", color: .orange, value: $editedFat)
-            macroCell(label: "碳水", unit: "g", color: .green, value: $editedCarb)
-        }
-    }
-
-    private func macroCell(label: String, unit: String, color: Color, value: Binding<String>) -> some View {
-        VStack(spacing: 6) {
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
-                .tracking(0.3)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                TextField("0", text: value)
-                    .font(.system(.title3, design: .rounded, weight: .bold))
-                    .foregroundStyle(color)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.7)
-                Text(unit)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                NutritionCard(
+                    icon: "drop.fill",
+                    color: Color(red: 0.97, green: 0.53, blue: 0.70),
+                    value: $editedFat,
+                    unit: "g",
+                    label: "脂肪"
+                )
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
     }
 
     // MARK: - 餐次选择器
@@ -252,7 +276,9 @@ struct FoodRecognitionView: View {
             HStack(spacing: 8) {
                 ForEach(MealType.allCases, id: \.self) { type in
                     Button {
-                        selectedMealType = type
+                        withAnimation(.spring(duration: 0.3)) {
+                            selectedMealType = type
+                        }
                     } label: {
                         VStack(spacing: 4) {
                             Image(systemName: type.systemImageName)
@@ -265,8 +291,14 @@ struct FoodRecognitionView: View {
                         .foregroundStyle(selectedMealType == type ? .white : .primary)
                         .background(
                             selectedMealType == type
-                                ? Color.primary
-                                : Color(.secondarySystemGroupedBackground),
+                                ? AnyShapeStyle(
+                                    LinearGradient(
+                                        colors: [.blue, .cyan],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
                             in: RoundedRectangle(cornerRadius: 12)
                         )
                     }
@@ -283,12 +315,20 @@ struct FoodRecognitionView: View {
             Button {
                 saveAndDismiss()
             } label: {
-                Text("添加到\(selectedMealType.displayName)")
-                    .font(.system(.body, design: .rounded, weight: .semibold))
+                Text("完成")
+                    .font(.system(.body, design: .rounded, weight: .bold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
                     .foregroundStyle(.white)
-                    .background(Color.primary, in: RoundedRectangle(cornerRadius: 16))
+                    .background(
+                        LinearGradient(
+                            colors: [.blue, .cyan],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 16)
+                    )
+                    .shadow(color: .blue.opacity(0.3), radius: 12, y: 4)
             }
             .buttonStyle(.plain)
 
@@ -299,7 +339,7 @@ struct FoodRecognitionView: View {
                     .font(.system(.subheadline, design: .rounded))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(.secondary)
                     .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(.plain)
@@ -312,39 +352,83 @@ struct FoodRecognitionView: View {
         VStack(spacing: 28) {
             Spacer()
 
-            Image(systemName: "exclamationmark.triangle")
+            // 显示拍摄的图片
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 200, height: 200)
+                .clipShape(RoundedRectangle(cornerRadius: 24))
+                .shadow(color: .black.opacity(0.1), radius: 20, y: 8)
+
+            Image(systemName: isNoAPIError(message) ? "brain.head.profile" : "exclamationmark.triangle")
                 .font(.system(size: 56, weight: .ultraLight))
                 .foregroundStyle(.secondary)
 
             VStack(spacing: 8) {
-                Text("识别失败")
+                Text(isNoAPIError(message) ? "暂无 AI 识别" : "识别失败")
                     .font(.system(.title2, design: .rounded, weight: .bold))
-                Text(message)
+                Text(isNoAPIError(message)
+                    ? "你可以手动输入营养信息\n或前往「我的」→「AI 设置」配置 AI 提供商"
+                    : message)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
 
             VStack(spacing: 12) {
+                // 主要操作：手动输入
                 Button {
-                    state = .analyzing
-                    Task { await startRecognition() }
+                    editedName = "未知食物"
+                    editedCalories = "200"
+                    editedProtein = "8"
+                    editedFat = "6"
+                    editedCarb = "30"
+                    state = .result(FoodRecognitionResult(
+                        foodName: "未知食物",
+                        calories: 200,
+                        protein: 8,
+                        fat: 6,
+                        carbohydrate: 30,
+                        confidence: 0,
+                        description: "请手动编辑营养信息"
+                    ))
                 } label: {
-                    Text("重试")
+                    Text("手动输入营养信息")
                         .font(.system(.body, design: .rounded, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 16)
                         .foregroundStyle(.white)
-                        .background(Color.primary, in: RoundedRectangle(cornerRadius: 16))
+                        .background(
+                            LinearGradient(
+                                colors: [.blue, .cyan],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: 16)
+                        )
                 }
                 .buttonStyle(.plain)
 
-                Button {
-                    dismiss()
-                } label: {
-                    Text("手动输入")
-                        .font(.system(.subheadline, design: .rounded))
-                        .foregroundStyle(.secondary)
+                // 次要操作
+                HStack(spacing: 12) {
+                    if !isNoAPIError(message) {
+                        Button {
+                            state = .analyzing
+                            Task { await startRecognition() }
+                        } label: {
+                            Text("重试")
+                                .font(.system(.subheadline, design: .rounded))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text("重新拍照")
+                            .font(.system(.subheadline, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .padding(.horizontal)
@@ -352,6 +436,11 @@ struct FoodRecognitionView: View {
             Spacer()
         }
         .padding()
+    }
+
+    // 判断是否是"未配置 API"错误
+    private func isNoAPIError(_ message: String) -> Bool {
+        message.contains("未配置") || message.contains("API Key") || message.contains("noAPIKey")
     }
 
     // MARK: - 逻辑
@@ -366,6 +455,7 @@ struct FoodRecognitionView: View {
             editedProtein  = String(format: "%.1f", result.protein)
             editedFat      = String(format: "%.1f", result.fat)
             editedCarb     = String(format: "%.1f", result.carbohydrate)
+            editedWeight   = String(format: "%.0f", result.estimatedWeight)
             state = .result(result)
         } catch {
             state = .error(error.localizedDescription)
@@ -379,10 +469,134 @@ struct FoodRecognitionView: View {
         entry.protein      = Double(editedProtein) ?? 0
         entry.fat          = Double(editedFat) ?? 0
         entry.carbohydrate = Double(editedCarb) ?? 0
+        entry.servingWeight = Double(editedWeight) ?? 100.0
         entry.mealType     = selectedMealType.rawValue
         entry.date         = Date()
         modelContext.insert(entry)
+        onSaved?()
         dismiss()
+    }
+
+    // 餐次颜色
+    private func mealTypeColor(_ mealType: MealType) -> Color {
+        switch mealType {
+        case .breakfast: return Color.orange
+        case .lunch:     return Color.green
+        case .dinner:    return Color.purple
+        case .snack:     return Color.pink
+        }
+    }
+}
+
+// MARK: - 营养卡片组件（带 Edit 标签）
+
+struct NutritionCard: View {
+    let icon: String
+    let color: Color
+    @Binding var value: String
+    let unit: String
+    let label: String
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Button {
+            isFocused = true
+        } label: {
+            VStack(spacing: 6) {
+                // 顶部行：图标 + 标签
+                HStack(spacing: 4) {
+                    Image(systemName: icon)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(color)
+                    Text(label)
+                        .font(.system(.caption2, design: .rounded, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+
+                // 数值
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    TextField("0", text: $value)
+                        .font(.system(.title, design: .rounded, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.leading)
+                        .focused($isFocused)
+                        .minimumScaleFactor(0.6)
+
+                    Text(unit)
+                        .font(.system(.caption, design: .rounded, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color(.secondarySystemGroupedBackground))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16)
+                            .stroke(isFocused ? color.opacity(0.5) : Color.clear, lineWidth: 2)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 识别中扫描线动画
+
+struct AnalyzingScanLine: View {
+    @State private var offset: CGFloat = -1
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                // 扫描线
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.cyan.opacity(0),
+                                Color.cyan.opacity(0.5),
+                                Color.white.opacity(0.8),
+                                Color.cyan.opacity(0.5),
+                                Color.cyan.opacity(0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 3)
+                    .blur(radius: 1)
+                    .offset(y: offset * (geo.size.height / 2 - 20))
+
+                // 扫描线下方的光晕
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.cyan.opacity(0),
+                                Color.cyan.opacity(0.1),
+                                Color.cyan.opacity(0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 40)
+                    .blur(radius: 12)
+                    .offset(y: offset * (geo.size.height / 2 - 20) + 15)
+            }
+        }
+        .onAppear {
+            withAnimation(
+                .easeInOut(duration: 2.0)
+                .repeatForever(autoreverses: true)
+            ) {
+                offset = 1
+            }
+        }
     }
 }
 
@@ -395,7 +609,7 @@ struct AnimatedDot: View {
 
     var body: some View {
         Circle()
-            .fill(Color.primary)
+            .fill(Color.white)
             .frame(width: 8, height: 8)
             .scaleEffect(scale)
             .opacity(opacity)

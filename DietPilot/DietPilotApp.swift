@@ -10,6 +10,31 @@ import SwiftData
 
 @main
 struct DietPilotApp: App {
+
+    init() {
+        // 应用启动时执行 Keychain 迁移
+        KeychainMigration.migrateIfNeeded()
+    }
+
+    @MainActor
+    private static func setupDefaultAPIProvider() {
+        let manager = APIConfigurationManager.shared
+
+        // 如果还没有任何配置，设置 Apple Intelligence 为默认
+        if manager.configurations.isEmpty {
+            let appleConfig = APIConfiguration(
+                provider: .appleIntelligence,
+                apiKey: "",  // 不需要
+                baseURL: "local",
+                model: "vision-framework"
+            )
+            manager.saveConfiguration(appleConfig)
+            manager.setCurrentProvider(.appleIntelligence)
+
+            print("✅ 已自动配置 Apple Intelligence 作为默认 AI 提供商")
+        }
+    }
+
     var sharedModelContainer: ModelContainer = {
         let schema = Schema([
             UserProfile.self,
@@ -33,6 +58,10 @@ struct DietPilotApp: App {
     var body: some Scene {
         WindowGroup {
             MainTabView()
+                .task {
+                    // 配置默认 API 提供商（如果没有配置）
+                    await Self.setupDefaultAPIProvider()
+                }
         }
         .modelContainer(sharedModelContainer)
     }

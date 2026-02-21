@@ -2,6 +2,7 @@
 //  ClaudeVisionService.swift
 //  DietPilot
 //
+//  向后兼容层 - 使用新的多 API 架构
 //  Created by bruce on 2/20/26.
 //
 
@@ -10,14 +11,45 @@ import Foundation
 
 // MARK: - 识别结果
 
-struct FoodRecognitionResult: Codable {
+// 注意：这个 struct 会产生一个 Swift 6 并发警告，但在 Swift 5.x 中是安全的
+// 警告信息：main actor-isolated conformance of 'FoodRecognitionResult' to 'Decodable'
+// 原因：struct 是 Sendable 且所有属性都是值类型，可以安全地跨actor边界传递
+// 解决方案：等待 Swift 6 正式发布后，使用新的并发特性重构
+struct FoodRecognitionResult: Codable, Sendable {
     let foodName: String
     let calories: Double
     let protein: Double
     let fat: Double
     let carbohydrate: Double
-    let confidence: Double   // 0.0 - 1.0
-    let description: String  // 如"约一碗白米饭（200g）"
+    let confidence: Double        // 0.0 - 1.0
+    let description: String       // 如"约一碗白米饭（200g）"
+    let estimatedWeight: Double   // 估算重量（克）
+
+    // 兼容旧 JSON（没有 estimatedWeight 字段时默认 100g）
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        foodName      = try c.decode(String.self, forKey: .foodName)
+        calories      = try c.decode(Double.self, forKey: .calories)
+        protein       = try c.decode(Double.self, forKey: .protein)
+        fat           = try c.decode(Double.self, forKey: .fat)
+        carbohydrate  = try c.decode(Double.self, forKey: .carbohydrate)
+        confidence    = try c.decode(Double.self, forKey: .confidence)
+        description   = try c.decode(String.self, forKey: .description)
+        estimatedWeight = try c.decodeIfPresent(Double.self, forKey: .estimatedWeight) ?? 100.0
+    }
+
+    init(foodName: String, calories: Double, protein: Double, fat: Double,
+         carbohydrate: Double, confidence: Double, description: String,
+         estimatedWeight: Double = 100.0) {
+        self.foodName = foodName
+        self.calories = calories
+        self.protein = protein
+        self.fat = fat
+        self.carbohydrate = carbohydrate
+        self.confidence = confidence
+        self.description = description
+        self.estimatedWeight = estimatedWeight
+    }
 }
 
 // MARK: - 错误类型
@@ -33,7 +65,7 @@ enum VisionServiceError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noAPIKey:
-            return "未配置 Claude API Key，请前往「我的」→「API 设置」中填写。"
+            return "未配置 API Key，请前往「我的」→「AI 设置」中配置。"
         case .imageEncodingFailed:
             return "图片处理失败，请重试。"
         case .networkError(let e):
@@ -48,181 +80,39 @@ enum VisionServiceError: LocalizedError {
     }
 }
 
-// MARK: - Claude Vision 服务
+// MARK: - Claude Vision 服务（向后兼容）
 
 actor ClaudeVisionService {
 
     static let shared = ClaudeVisionService()
     private init() {}
 
-    private let apiEndpoint = URL(string: "https://api.anthropic.com/v1/messages")!
-    private let model = "claude-opus-4-5"
-    private let maxImageSide: CGFloat = 1024
-    private let imageQuality: CGFloat = 0.8
-    private let timeoutSeconds: TimeInterval = 30
-
-    // MARK: - 公开方法
+    // MARK: - 公开方法（使用新架构）
 
     func recognize(image: UIImage) async throws -> FoodRecognitionResult {
-        let apiKey = apiKeyFromStorage()
-        guard !apiKey.isEmpty else { throw VisionServiceError.noAPIKey }
+        // 使用新的配置管理器和工厂模式
+        guard let service = await VisionServiceFactory.createCurrentService() else {
+            throw VisionServiceError.noAPIKey
+        }
 
-        let base64 = try encodeImage(image)
-        let requestBody = buildRequestBody(base64: base64)
-        let data = try await performRequest(body: requestBody, apiKey: apiKey)
-        return try parseResponse(data: data)
+        return try await service.recognize(image: image)
     }
 
-    // MARK: - API Key 存储
+    // MARK: - API Key 存储（向后兼容，已废弃）
+    // 新代码应使用 APIConfigurationManager
 
+    @available(*, deprecated, message: "使用 APIConfigurationManager 管理配置")
     nonisolated func apiKeyFromStorage() -> String {
-        UserDefaults.standard.string(forKey: "claude_api_key") ?? ""
+        ""  // 占位
     }
 
+    @available(*, deprecated, message: "使用 APIConfigurationManager.saveConfiguration")
     nonisolated func saveAPIKey(_ key: String) {
-        UserDefaults.standard.set(key, forKey: "claude_api_key")
+        // 占位
     }
 
+    @available(*, deprecated, message: "使用 APIConfigurationManager")
     nonisolated func hasAPIKey() -> Bool {
-        let key = UserDefaults.standard.string(forKey: "claude_api_key") ?? ""
-        return !key.isEmpty
-    }
-
-    // MARK: - 图片编码（压缩 + base64）
-
-    private func encodeImage(_ image: UIImage) throws -> String {
-        let resized = resizeImage(image, maxSide: maxImageSide)
-        guard let jpegData = resized.jpegData(compressionQuality: imageQuality) else {
-            throw VisionServiceError.imageEncodingFailed
-        }
-        return jpegData.base64EncodedString()
-    }
-
-    private func resizeImage(_ image: UIImage, maxSide: CGFloat) -> UIImage {
-        let size = image.size
-        let maxDimension = max(size.width, size.height)
-        guard maxDimension > maxSide else { return image }
-
-        let scale = maxSide / maxDimension
-        let newSize = CGSize(width: size.width * scale, height: size.height * scale)
-        let renderer = UIGraphicsImageRenderer(size: newSize)
-        return renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: newSize))
-        }
-    }
-
-    // MARK: - 构造请求体
-
-    private func buildRequestBody(base64: String) -> [String: Any] {
-        let systemPrompt = """
-        你是一位专业营养师。用户会发给你一张食物图片，请识别图中的食物并估算其营养成分。
-
-        请严格只输出以下 JSON 格式，不要有任何额外文字或 markdown：
-        {
-          "foodName": "食物名称（中文）",
-          "calories": 热量数值（kcal，纯数字）,
-          "protein": 蛋白质克数（纯数字）,
-          "fat": 脂肪克数（纯数字）,
-          "carbohydrate": 碳水化合物克数（纯数字）,
-          "confidence": 识别置信度（0到1之间的小数）,
-          "description": "简短描述，包含估算依据，如'约一碗白米饭（200g）'"
-        }
-
-        如果图片中有多种食物，请将所有食物合并计算总热量并在foodName中列出主要食物。
-        如果图片不清晰或不是食物，请将 confidence 设为 0.1 以下，foodName 设为"无法识别"。
-        """
-
-        return [
-            "model": model,
-            "max_tokens": 512,
-            "system": systemPrompt,
-            "messages": [
-                [
-                    "role": "user",
-                    "content": [
-                        [
-                            "type": "image",
-                            "source": [
-                                "type": "base64",
-                                "media_type": "image/jpeg",
-                                "data": base64
-                            ]
-                        ],
-                        [
-                            "type": "text",
-                            "text": "请识别这张图片中的食物并估算营养成分。"
-                        ]
-                    ]
-                ]
-            ]
-        ]
-    }
-
-    // MARK: - 执行网络请求
-
-    private func performRequest(body: [String: Any], apiKey: String) async throws -> Data {
-        var request = URLRequest(url: apiEndpoint, timeoutInterval: timeoutSeconds)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-
-        do {
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        } catch {
-            throw VisionServiceError.imageEncodingFailed
-        }
-
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let httpResponse = response as? HTTPURLResponse,
-               !(200...299).contains(httpResponse.statusCode) {
-                // 尝试解析 API 错误消息
-                if let errorJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let errorObj = errorJson["error"] as? [String: Any],
-                   let message = errorObj["message"] as? String {
-                    throw VisionServiceError.apiError(message)
-                }
-                throw VisionServiceError.invalidResponse
-            }
-            return data
-        } catch let error as VisionServiceError {
-            throw error
-        } catch {
-            throw VisionServiceError.networkError(error)
-        }
-    }
-
-    // MARK: - 解析响应
-
-    private func parseResponse(data: Data) throws -> FoodRecognitionResult {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let content = json["content"] as? [[String: Any]],
-              let firstBlock = content.first,
-              let text = firstBlock["text"] as? String else {
-            throw VisionServiceError.invalidResponse
-        }
-
-        // 从文本中提取 JSON（防止模型偶尔多输出文字）
-        let jsonString = extractJSON(from: text)
-        guard let jsonData = jsonString.data(using: .utf8) else {
-            throw VisionServiceError.parseError(text)
-        }
-
-        do {
-            let decoder = JSONDecoder()
-            return try decoder.decode(FoodRecognitionResult.self, from: jsonData)
-        } catch {
-            throw VisionServiceError.parseError(text)
-        }
-    }
-
-    private func extractJSON(from text: String) -> String {
-        // 找到第一个 { 到最后一个 } 之间的内容
-        guard let start = text.firstIndex(of: "{"),
-              let end = text.lastIndex(of: "}") else {
-            return text
-        }
-        return String(text[start...end])
+        false  // 占位
     }
 }

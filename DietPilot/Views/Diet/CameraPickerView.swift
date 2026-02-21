@@ -84,7 +84,7 @@ final class ImagePickerState {
 
     func handleCameraTap() {
         if isCameraAvailable {
-            showActionSheet = true
+            showCamera = true
         } else {
             // 模拟器或无相机设备直接打开相册
             showPhotoLibrary = true

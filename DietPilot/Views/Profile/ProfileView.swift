@@ -71,7 +71,7 @@ struct ProfileView: View {
             }
         }
         .sheet(isPresented: $showingAPISettings) {
-            APISettingsView()
+            EnhancedAPISettingsView()
         }
     }
 
@@ -227,14 +227,20 @@ struct ProfileView: View {
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Claude API Key")
+                            Text("AI 视觉识别")
                                 .font(.system(.subheadline, design: .rounded))
                                 .foregroundStyle(.primary)
-                            Text(ClaudeVisionService.shared.hasAPIKey() ? "已配置 ✓" : "未配置，点击设置")
-                                .font(.caption)
-                                .foregroundStyle(
-                                    ClaudeVisionService.shared.hasAPIKey() ? .green : .secondary
-                                )
+
+                            let manager = APIConfigurationManager.shared
+                            if let config = manager.currentConfiguration, config.isValid {
+                                Text("\(manager.currentProvider.displayName) · 已配置 ✓")
+                                    .font(.caption)
+                                    .foregroundStyle(.green)
+                            } else {
+                                Text("未配置，点击设置")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
