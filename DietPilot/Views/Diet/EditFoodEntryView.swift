@@ -32,6 +32,18 @@ struct EditFoodEntryView: View {
                 Color(.systemGroupedBackground).ignoresSafeArea()
                 ScrollView {
                     VStack(spacing: 20) {
+                        // 食物图片预览（如有）
+                        if let imageData = entry.imageData,
+                           let uiImage = UIImage(data: imageData) {
+                            Image(uiImage: uiImage)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 120, height: 120)
+                                .clipShape(RoundedRectangle(cornerRadius: 16))
+                                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                                .frame(maxWidth: .infinity)
+                        }
+
                         // 食物名称 + 重量
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 6) {

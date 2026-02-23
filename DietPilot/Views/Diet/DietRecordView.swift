@@ -10,6 +10,7 @@ import SwiftData
 
 struct DietRecordView: View {
     @Environment(\.modelContext) private var modelContext
+    @EnvironmentObject var agentCoordinator: AgentCoordinator
     @Query(sort: \FoodEntry.date, order: .reverse) private var allEntries: [FoodEntry]
     @Query private var allDailyGoals: [DailyGoal]
 
@@ -18,6 +19,8 @@ struct DietRecordView: View {
     @State private var defaultMealType: MealType = .breakfast
     @State private var selectedDate: Date = Date()
     @State private var editingEntry: FoodEntry? = nil
+    @State private var floatingButtonsVisible = false
+    @State private var showAllInsights = false
 
     // MARK: - 计算属性
 
@@ -39,10 +42,6 @@ struct DietRecordView: View {
 
     private var calorieTarget: Double {
         selectedGoal?.calorieTarget ?? 2000
-    }
-
-    private var calorieProgress: Double {
-        min(totalCalories / max(calorieTarget, 1), 1.0)
     }
 
     private var totalProtein: Double {
@@ -69,15 +68,6 @@ struct DietRecordView: View {
         selectedGoal?.fatTarget ?? 67
     }
 
-    private var progressColor: Color {
-        switch calorieProgress {
-        case ..<0.5:  return .green
-        case ..<0.85: return .blue
-        case ..<1.0:  return .orange
-        default:      return .red
-        }
-    }
-
     private var groupedEntries: [(MealType, [FoodEntry])] {
         MealType.allCases.map { type in
             (type, selectedEntries.filter { $0.mealTypeEnum == type })
@@ -91,15 +81,36 @@ struct DietRecordView: View {
 
                 ScrollView {
                     VStack(spacing: 0) {
-                        // 日期选择器
-                        dateSelector
-                            .padding(.top, 4)
-                            .padding(.bottom, 16)
+                        // 【新增】智能建议区域
+                        if isToday && !agentCoordinator.activeInsights.isEmpty {
+                            insightSection
+                                .padding(.top, 8)
+                                .padding(.bottom, 16)
+                        }
 
-                        // 热量概览卡片
-                        calorieCard
-                            .padding(.horizontal, 20)
-                            .padding(.bottom, 20)
+                        // 14 天历史记录轮播
+                        HistoricalRecordsCarousel(
+                            allEntries: allEntries,
+                            allDailyGoals: allDailyGoals,
+                            selectedDate: $selectedDate
+                        )
+                        .padding(.top, 4)
+                        .padding(.bottom, 16)
+
+                        // 今日目标卡片
+                        TodayGoalsCard(
+                            totalCalories: totalCalories,
+                            calorieTarget: calorieTarget,
+                            totalProtein: totalProtein,
+                            proteinTarget: proteinTarget,
+                            totalCarb: totalCarb,
+                            carbTarget: carbTarget,
+                            totalFat: totalFat,
+                            fatTarget: fatTarget,
+                            entryCount: selectedEntries.count
+                        )
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 20)
 
                         // 饮食列表
                         VStack(spacing: 12) {
@@ -107,6 +118,7 @@ struct DietRecordView: View {
                                 MealSectionCard(
                                     mealType: mealType,
                                     entries: entries,
+                                    selectedDate: selectedDate,
                                     onAddTapped: {
                                         defaultMealType = mealType
                                         handleCameraTap()
@@ -121,6 +133,7 @@ struct DietRecordView: View {
                             }
                         }
                         .padding(.horizontal, 20)
+                        .animation(.easeInOut(duration: 0.25), value: selectedDate)
 
                         Spacer(minLength: 100)
                     }
@@ -129,11 +142,37 @@ struct DietRecordView: View {
                 // 底部浮动按钮（仅当天显示）
                 if isToday {
                     floatingActions
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .opacity(floatingButtonsVisible ? 1 : 0)
+                        .offset(y: floatingButtonsVisible ? 0 : 40)
                 }
             }
             .navigationTitle("饮食记录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    // 【新增】查看所有建议按钮
+                    if !agentCoordinator.activeInsights.isEmpty {
+                        Button {
+                            showAllInsights = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "lightbulb.fill")
+                                    .foregroundStyle(.yellow)
+                                Text("\(agentCoordinator.activeInsights.count)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .fill(Color.yellow.opacity(0.2))
+                            )
+                        }
+                    }
+                }
+
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink {
                         ProfileView()
@@ -143,6 +182,18 @@ struct DietRecordView: View {
                     }
                 }
             }
+            .onAppear {
+                withAnimation(.spring(duration: 0.5).delay(0.2)) {
+                    floatingButtonsVisible = true
+                }
+                // 【新增】检查是否需要生成建议
+                Task {
+                    await agentCoordinator.checkAndGenerateInsights()
+                }
+            }
+        }
+        .sheet(isPresented: $showAllInsights) {
+            InsightListView()
         }
         .fullScreenCover(isPresented: $pickerState.showCamera) {
             CustomCameraView(onImageCaptured: { _ in }, defaultMealType: defaultMealType)
@@ -152,144 +203,6 @@ struct DietRecordView: View {
         }
         .sheet(item: $editingEntry) { entry in
             EditFoodEntryView(entry: entry)
-        }
-    }
-
-    // MARK: - 日期选择器
-
-    private var dateSelector: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(0..<7, id: \.self) { daysAgo in
-                    let date = Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date())!
-                    let isSelected = Calendar.current.isDate(date, inSameDayAs: selectedDate)
-
-                    Button {
-                        withAnimation(.spring(duration: 0.3)) {
-                            selectedDate = date
-                        }
-                    } label: {
-                        VStack(spacing: 4) {
-                            Text(dayOfWeekShort(date))
-                                .font(.system(size: 10, weight: .medium, design: .rounded))
-                                .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
-                            Text("\(Calendar.current.component(.day, from: date))")
-                                .font(.system(.body, design: .rounded, weight: isSelected ? .bold : .medium))
-                                .foregroundStyle(isSelected ? .white : .primary)
-                        }
-                        .frame(width: 44, height: 56)
-                        .background(
-                            isSelected
-                                ? AnyShapeStyle(
-                                    LinearGradient(
-                                        colors: [.blue, .cyan],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
-                            in: RoundedRectangle(cornerRadius: 14)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 20)
-        }
-    }
-
-    // MARK: - 热量概览卡片
-
-    private var calorieCard: some View {
-        VStack(spacing: 16) {
-            // 上半部分：圆环 + 摘要信息
-            HStack(spacing: 20) {
-                // 热量圆环
-                ZStack {
-                    Circle()
-                        .stroke(Color(.systemFill), lineWidth: 8)
-                    Circle()
-                        .trim(from: 0, to: calorieProgress)
-                        .stroke(
-                            LinearGradient(
-                                colors: [progressColor, progressColor.opacity(0.6)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            style: StrokeStyle(lineWidth: 8, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                        .animation(.spring(duration: 0.6), value: calorieProgress)
-
-                    VStack(spacing: 1) {
-                        Text("\(Int(totalCalories))")
-                            .font(.system(size: 22, weight: .bold, design: .rounded))
-                            .contentTransition(.numericText())
-                            .animation(.spring(duration: 0.4), value: totalCalories)
-                        Text("千卡")
-                            .font(.system(size: 10, design: .rounded))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 80, height: 80)
-
-                // 右侧摘要
-                VStack(alignment: .leading, spacing: 8) {
-                    let remaining = calorieTarget - totalCalories
-                    if remaining > 0 {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("剩余")
-                                .font(.system(size: 11, design: .rounded))
-                                .foregroundStyle(.secondary)
-                            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                                Text("\(Int(remaining))")
-                                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                                    .contentTransition(.numericText())
-                                    .animation(.spring(duration: 0.4), value: remaining)
-                                Text("千卡")
-                                    .font(.system(size: 12, design: .rounded))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("已超出")
-                                .font(.system(size: 11, design: .rounded))
-                                .foregroundStyle(.red)
-                            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                                Text("\(Int(-remaining))")
-                                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.red)
-                                Text("千卡")
-                                    .font(.system(size: 12, design: .rounded))
-                                    .foregroundStyle(.red.opacity(0.7))
-                            }
-                        }
-                    }
-
-                    Text("目标 \(Int(calorieTarget)) 千卡 · \(selectedEntries.count) 条记录")
-                        .font(.system(size: 11, design: .rounded))
-                        .foregroundStyle(.tertiary)
-                }
-
-                Spacer()
-            }
-
-            // 宏量营养素进度条
-            macroProgressBars
-        }
-        .padding(16)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-        .shadow(color: .black.opacity(0.04), radius: 12, y: 4)
-    }
-
-    // MARK: - 宏量营养素进度条
-
-    private var macroProgressBars: some View {
-        HStack(spacing: 16) {
-            MacroBarItem(name: "蛋白质", current: totalProtein, target: proteinTarget, color: .blue)
-            MacroBarItem(name: "碳水", current: totalCarb, target: carbTarget, color: .green)
-            MacroBarItem(name: "脂肪", current: totalFat, target: fatTarget, color: .orange)
         }
     }
 
@@ -349,17 +262,38 @@ struct DietRecordView: View {
         )
     }
 
-    // MARK: - 辅助方法
+    // MARK: - 智能建议区域
 
-    private func dayOfWeekShort(_ date: Date) -> String {
-        if Calendar.current.isDateInToday(date) { return "今" }
-        if Calendar.current.isDateInYesterday(date) { return "昨" }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "EEE"
-        let s = formatter.string(from: date)
-        return String(s.suffix(1))
+    private var insightSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "brain")
+                    .foregroundStyle(.blue)
+                Text("智能建议")
+                    .font(.title3.weight(.semibold))
+                Spacer()
+                Button("查看全部") {
+                    showAllInsights = true
+                }
+                .font(.subheadline)
+                .foregroundStyle(.blue)
+            }
+            .padding(.horizontal, 20)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    // 最多显示前 3 条高优先级建议
+                    ForEach(agentCoordinator.activeInsights.prefix(3)) { insight in
+                        InsightCardView(insight: insight)
+                            .frame(width: 320)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+        }
     }
+
+    // MARK: - 辅助方法
 
     private func handleCameraTap() {
         pickerState.showCamera = true
@@ -376,46 +310,14 @@ struct DietRecordView: View {
     }
 }
 
-// MARK: - 宏量营养素条形项
+// MARK: - 餐次颜色
 
-struct MacroBarItem: View {
-    let name: String
-    let current: Double
-    let target: Double
-    let color: Color
-
-    private var progress: Double {
-        min(current / max(target, 1), 1.0)
-    }
-
-    private var remaining: Double { target - current }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(name)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(Int(current))/\(Int(target))g")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundColor(remaining >= 0 ? .primary : .red)
-            }
-
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(color.opacity(0.12))
-                        .frame(height: 4)
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(color)
-                        .frame(width: geo.size.width * progress, height: 4)
-                        .animation(.spring(duration: 0.5), value: progress)
-                }
-            }
-            .frame(height: 4)
-        }
-        .frame(maxWidth: .infinity)
+private func mealTypeColor(_ mealType: MealType) -> Color {
+    switch mealType {
+    case .breakfast: return .orange
+    case .lunch:     return .green
+    case .dinner:    return .purple
+    case .snack:     return .pink
     }
 }
 
@@ -424,75 +326,116 @@ struct MacroBarItem: View {
 struct MealSectionCard: View {
     let mealType: MealType
     let entries: [FoodEntry]
+    let selectedDate: Date
     let onAddTapped: () -> Void
     let onDelete: (FoodEntry) -> Void
     var onEdit: ((FoodEntry) -> Void)? = nil
+
+    @State private var isExpanded: Bool = true
 
     private var sectionCalories: Double {
         entries.reduce(0) { $0 + $1.calories }
     }
 
+    private var color: Color { mealTypeColor(mealType) }
+
     var body: some View {
         VStack(spacing: 0) {
-            // Section Header
-            HStack {
-                HStack(spacing: 6) {
+            // Section Header — tap to expand/collapse
+            Button {
+                withAnimation(.spring(duration: 0.35)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    // Meal icon in colored circle
                     Image(systemName: mealType.systemImageName)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(color)
+                        .frame(width: 28, height: 28)
+                        .background(color.opacity(0.12), in: Circle())
+
+                    // Meal name
                     Text(mealType.displayName)
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                        .tracking(0.5)
-                }
-                Spacer()
-                if sectionCalories > 0 {
-                    Text("\(Int(sectionCalories)) kcal")
-                        .font(.system(.caption, design: .rounded, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, entries.isEmpty ? 14 : 10)
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .foregroundStyle(.primary)
 
-            if !entries.isEmpty {
-                Divider().padding(.horizontal, 16)
-
-                ForEach(entries) { entry in
-                    Button {
-                        onEdit?(entry)
-                    } label: {
-                        FoodEntryRow(entry: entry)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .contentShape(Rectangle())
+                    // Entry count badge
+                    if !entries.isEmpty {
+                        Text("\(entries.count)")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(color)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(color.opacity(0.1), in: Capsule())
                     }
-                    .buttonStyle(.plain)
 
-                    if entry.id != entries.last?.id {
-                        Divider()
-                            .padding(.leading, 16)
+                    Spacer()
+
+                    // Section calories
+                    if sectionCalories > 0 {
+                        Text("\(Int(sectionCalories)) kcal")
+                            .font(.system(.caption, design: .rounded, weight: .medium))
+                            .foregroundStyle(.secondary)
                     }
-                }
 
-                Divider().padding(.horizontal, 16)
-            }
-
-            // 添加按钮行
-            Button(action: onAddTapped) {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus")
+                    // Chevron
+                    Image(systemName: "chevron.down")
                         .font(.system(size: 12, weight: .semibold))
-                    Text(entries.isEmpty ? "添加\(mealType.displayName)" : "继续添加")
-                        .font(.system(.subheadline, design: .rounded))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                        .animation(.spring(duration: 0.3), value: isExpanded)
                 }
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, (!entries.isEmpty && isExpanded) ? 10 : 14)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            if isExpanded {
+                if !entries.isEmpty {
+                    Divider().padding(.horizontal, 16)
+
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        Button {
+                            onEdit?(entry)
+                        } label: {
+                            FoodEntryRow(entry: entry, mealType: mealType)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .animation(
+                            .spring(duration: 0.4).delay(Double(index) * 0.05),
+                            value: selectedDate
+                        )
+
+                        if entry.id != entries.last?.id {
+                            Divider()
+                                .padding(.leading, 76) // Align with text after thumbnail
+                        }
+                    }
+
+                    Divider().padding(.horizontal, 16)
+                }
+
+                // 添加按钮行
+                Button(action: onAddTapped) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(entries.isEmpty ? "添加\(mealType.displayName)" : "继续添加")
+                            .font(.system(.subheadline, design: .rounded))
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         .shadow(color: .black.opacity(0.04), radius: 8, y: 2)
@@ -503,9 +446,29 @@ struct MealSectionCard: View {
 
 struct FoodEntryRow: View {
     let entry: FoodEntry
+    var mealType: MealType = .breakfast
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 12) {
+            // Thumbnail
+            if let uiImage = entry.thumbnailImage {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else {
+                // Placeholder with meal type icon
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color(.tertiarySystemGroupedBackground))
+                    Image(systemName: mealType.systemImageName)
+                        .font(.system(size: 18))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(width: 48, height: 48)
+            }
+
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.foodName)
                     .font(.system(.subheadline, design: .rounded, weight: .medium))
@@ -516,7 +479,9 @@ struct FoodEntryRow: View {
                     macroTag(value: entry.carbohydrate, label: "碳水", color: .green)
                 }
             }
+
             Spacer(minLength: 8)
+
             VStack(alignment: .trailing, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
                     Text("\(Int(entry.calories))")

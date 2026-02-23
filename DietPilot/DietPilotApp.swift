@@ -35,13 +35,22 @@ struct DietPilotApp: App {
         }
     }
 
+    // MARK: - SwiftData Container
+
     var sharedModelContainer: ModelContainer = {
         let schema = Schema([
+            // 现有模型
             UserProfile.self,
             FoodEntry.self,
             WeightRecord.self,
             ExerciseRecord.self,
             DailyGoal.self,
+            // Agent 模型
+            AgentInsight.self,
+            ConversationMessage.self,
+            ContextSnapshot.self,
+            // Phase 4 新增模型
+            InsightExecution.self,
         ])
         let modelConfiguration = ModelConfiguration(
             schema: schema,
@@ -57,12 +66,31 @@ struct DietPilotApp: App {
 
     var body: some Scene {
         WindowGroup {
-            MainTabView()
+            RootView(modelContext: sharedModelContainer.mainContext)
                 .task {
                     // 配置默认 API 提供商（如果没有配置）
-                    await Self.setupDefaultAPIProvider()
+                    Self.setupDefaultAPIProvider()
                 }
         }
         .modelContainer(sharedModelContainer)
+    }
+}
+
+// MARK: - Root View with Agent Coordinator
+
+@MainActor
+struct RootView: View {
+    let modelContext: ModelContext
+
+    @StateObject private var agentCoordinator: AgentCoordinator
+
+    init(modelContext: ModelContext) {
+        self.modelContext = modelContext
+        _agentCoordinator = StateObject(wrappedValue: AgentCoordinator(modelContext: modelContext))
+    }
+
+    var body: some View {
+        MainTabView()
+            .environmentObject(agentCoordinator)
     }
 }

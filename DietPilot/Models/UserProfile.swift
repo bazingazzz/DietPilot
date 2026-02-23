@@ -91,3 +91,29 @@ final class UserProfile {
         DietGoal(rawValue: dietGoal) ?? .maintain
     }
 }
+
+// MARK: - Context Extensions
+
+extension UserProfile {
+    /// 转换为 Context 格式
+    func toContextString() -> String {
+        let bmr = CalorieCalculator.bmr(
+            gender: genderEnum,
+            weightKg: weightKg,
+            heightCm: heightCm,
+            age: age
+        )
+
+        let tdee = CalorieCalculator.tdee(
+            bmr: bmr,
+            activityLevel: activityLevelEnum
+        )
+
+        return """
+        年龄 \(age) 岁，\(genderEnum.displayName)，身高 \(Int(heightCm))cm，体重 \(String(format: "%.1f", weightKg))kg
+        目标：\(dietGoalEnum.displayName)
+        活动水平：\(activityLevelEnum.displayName)
+        BMR: \(Int(bmr)) kcal/天，TDEE: \(Int(tdee)) kcal/天
+        """
+    }
+}

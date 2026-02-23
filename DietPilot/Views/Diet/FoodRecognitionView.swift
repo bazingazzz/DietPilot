@@ -21,6 +21,7 @@ enum RecognitionState {
 struct FoodRecognitionView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var agentCoordinator: AgentCoordinator
 
     let image: UIImage
     var defaultMealType: MealType
@@ -472,7 +473,14 @@ struct FoodRecognitionView: View {
         entry.servingWeight = Double(editedWeight) ?? 100.0
         entry.mealType     = selectedMealType.rawValue
         entry.date         = Date()
+        entry.imageData    = ImageCompressor.compressThumbnail(image)
         modelContext.insert(entry)
+
+        // 【新增】触发 Agent 餐后分析
+        Task {
+            await agentCoordinator.onMealRecorded(entry)
+        }
+
         onSaved?()
         dismiss()
     }

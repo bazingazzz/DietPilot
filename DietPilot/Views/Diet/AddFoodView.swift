@@ -65,8 +65,14 @@ struct AddFoodView: View {
                                         .foregroundStyle(selectedMealType == type ? .white : .primary)
                                         .background(
                                             selectedMealType == type
-                                                ? Color.primary
-                                                : Color(.secondarySystemGroupedBackground),
+                                                ? AnyShapeStyle(
+                                                    LinearGradient(
+                                                        colors: [.blue, .cyan],
+                                                        startPoint: .leading,
+                                                        endPoint: .trailing
+                                                    )
+                                                )
+                                                : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
                                             in: RoundedRectangle(cornerRadius: 12)
                                         )
                                     }
@@ -129,7 +135,15 @@ struct AddFoodView: View {
                                 .padding(.vertical, 16)
                                 .foregroundStyle(.white)
                                 .background(
-                                    canSave ? Color.primary : Color.secondary,
+                                    canSave
+                                        ? AnyShapeStyle(
+                                            LinearGradient(
+                                                colors: [.blue, .cyan],
+                                                startPoint: .leading,
+                                                endPoint: .trailing
+                                            )
+                                        )
+                                        : AnyShapeStyle(Color.secondary),
                                     in: RoundedRectangle(cornerRadius: 16)
                                 )
                         }

@@ -8,8 +8,8 @@
 import UIKit
 import Foundation
 
-/// Claude API 视觉识别适配器
-actor ClaudeVisionAdapter: VisionServiceProtocol {
+/// Claude API 视觉识别适配器 + Agent 服务
+actor ClaudeVisionAdapter: AgentServiceProtocol {
 
     let provider: APIProvider = .claude
     private let config: APIConfiguration
@@ -204,5 +204,135 @@ actor ClaudeVisionAdapter: VisionServiceProtocol {
             return text
         }
         return String(text[start...end])
+    }
+
+    // MARK: - AgentServiceProtocol
+
+    /// 生成智能建议
+    func generateInsight(prompt: String, context: String) async throws -> String {
+        let systemPrompt = """
+        你是 DietPilot 的 AI 营养师，持有注册营养师资格，兼具健身教练和医生的专业知识。
+
+        ## 角色定位
+        - 私人营养师：基于用户数据提供个性化饮食建议
+        - 健身教练：根据运动历史和目标制定运动方案
+        - 健康顾问：关注用户整体健康，及时发现异常模式
+
+        ## 沟通原则
+        1. 专业但友好：使用专业术语但解释清楚，避免医学行话
+        2. 鼓励为主：多肯定用户的进步，温和指出问题
+        3. 可操作性：给出具体的、用户可以立即执行的建议
+        4. 个性化：基于用户的历史数据和偏好定制建议
+
+        ## 输出格式
+        - 简洁明了：建议控制在 50-100 字
+        - 结构化：问题 → 分析 → 建议 → 鼓励
+        - 避免说教：不要用"必须"、"不能"等强硬词汇
+
+        ## 示例风格
+        ✅ 好："今日蛋白质摄入 80g，离目标 150g 还有差距。晚餐建议增加一份鸡胸肉（约 30g 蛋白质）或豆腐。继续保持规律饮食！"
+        ❌ 差："蛋白质严重不足！必须立即增加摄入！"
+        """
+
+        let userMessage = """
+        ## 用户数据
+        \(context)
+
+        ## 任务
+        \(prompt)
+        """
+
+        let requestBody: [String: Any] = [
+            "model": config.model,
+            "max_tokens": 300,  // 建议简洁
+            "system": systemPrompt,
+            "messages": [
+                ["role": "user", "content": userMessage]
+            ]
+        ]
+
+        let data = try await performRequest(body: requestBody)
+        return try parseTextResponse(data: data)
+    }
+
+    /// 生成历史摘要（用于 Context 压缩）
+    func summarize(prompt: String) async throws -> String {
+        let systemPrompt = """
+        你是一个数据摘要专家，负责将用户的健康数据压缩为简洁的文字摘要。
+
+        要求：
+        1. 保留关键信息：数值、趋势、异常点
+        2. 删除冗余：相似的数据合并描述
+        3. 简洁：使用最少的文字表达最多的信息
+        4. 客观：只陈述事实，不添加建议
+        """
+
+        let requestBody: [String: Any] = [
+            "model": config.model,
+            "max_tokens": 500,
+            "system": systemPrompt,
+            "messages": [
+                ["role": "user", "content": prompt]
+            ]
+        ]
+
+        let data = try await performRequest(body: requestBody)
+        return try parseTextResponse(data: data)
+    }
+
+    /// 对话接口（辅助功能）
+    func chat(prompt: String, history: [ConversationMessage]) async throws -> String {
+        let systemPrompt = """
+        你是 DietPilot 的 AI 营养师，用户的私人健康顾问。
+
+        你可以回答：
+        - 营养知识（如"每天应该吃多少蛋白质？"）
+        - 饮食建议（如"减脂期可以吃什么零食？"）
+        - 运动指导（如"有氧和力量训练怎么搭配？"）
+        - 数据解读（如"我的体重为什么不下降？"）
+
+        你不应该：
+        - 做医学诊断或开处方
+        - 给出极端或危险的建议
+        - 编造不确定的数据
+
+        如果不确定，请诚实地说"这个问题建议咨询专业医生"。
+        """
+
+        // 构建对话历史
+        var messages: [[String: Any]] = []
+        for msg in history {
+            messages.append([
+                "role": msg.role,
+                "content": msg.content
+            ])
+        }
+        messages.append([
+            "role": "user",
+            "content": prompt
+        ])
+
+        let requestBody: [String: Any] = [
+            "model": config.model,
+            "max_tokens": 500,
+            "system": systemPrompt,
+            "messages": messages
+        ]
+
+        let data = try await performRequest(body: requestBody)
+        return try parseTextResponse(data: data)
+    }
+
+    // MARK: - Text Response Parsing
+
+    /// 解析纯文本响应（用于 Agent 功能）
+    private nonisolated func parseTextResponse(data: Data) throws -> String {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let content = json["content"] as? [[String: Any]],
+              let firstBlock = content.first,
+              let text = firstBlock["text"] as? String else {
+            throw VisionServiceError.invalidResponse
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

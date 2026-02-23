@@ -78,3 +78,40 @@ final class ExerciseRecord {
         exerciseTypeEnum == .other && !customName.isEmpty ? customName : exerciseTypeEnum.displayName
     }
 }
+
+// MARK: - Context Extensions
+
+extension ExerciseRecord {
+    /// 转换为 Context 摘要
+    func toContextSummary() -> String {
+        return "\(displayName) \(durationMinutes)分钟, 消耗 \(Int(caloriesBurned)) kcal"
+    }
+}
+
+extension Array where Element == ExerciseRecord {
+    /// 每日运动汇总
+    struct ExerciseSummary {
+        let totalDuration: Int
+        let totalCaloriesBurned: Double
+        let exerciseCount: Int
+
+        func toContextString() -> String {
+            return "运动 \(exerciseCount) 次, 共 \(totalDuration) 分钟, 消耗 \(Int(totalCaloriesBurned)) kcal"
+        }
+    }
+
+    /// 计算每日汇总
+    func dailySummary() -> ExerciseSummary {
+        return ExerciseSummary(
+            totalDuration: reduce(0) { $0 + $1.durationMinutes },
+            totalCaloriesBurned: reduce(0.0) { $0 + $1.caloriesBurned },
+            exerciseCount: count
+        )
+    }
+
+    /// 生成 Context 摘要
+    func toContextString() -> String {
+        let summary = dailySummary()
+        return summary.toContextString()
+    }
+}

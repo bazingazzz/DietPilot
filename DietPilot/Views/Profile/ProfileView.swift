@@ -15,6 +15,9 @@ struct ProfileView: View {
     @State private var showingGoalSetting = false
     @State private var isEditingProfile = false
     @State private var showingAPISettings = false
+    @State private var showingAgentSettings = false
+    @State private var showingCostReport = false
+    @State private var showingAgentChat = false
 
     // 编辑状态
     @State private var name: String = ""
@@ -49,6 +52,12 @@ struct ProfileView: View {
 
                         // API 设置
                         apiSettingsCard
+
+                        // Agent 设置
+                        agentSettingsCard
+
+                        // 系统设置
+                        systemSettingsCard
                     } else {
                         emptyProfileCard
                     }
@@ -72,6 +81,14 @@ struct ProfileView: View {
         }
         .sheet(isPresented: $showingAPISettings) {
             EnhancedAPISettingsView()
+        }
+        .sheet(isPresented: $showingCostReport) {
+            NavigationStack {
+                CostReportView()
+            }
+        }
+        .sheet(isPresented: $showingAgentChat) {
+            AgentChatView()
         }
     }
 
@@ -241,6 +258,101 @@ struct ProfileView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                }
+                .buttonStyle(.plain)
+            }
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    // MARK: - Agent 设置卡片
+
+    private var agentSettingsCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            sectionHeader("智能助手")
+
+            VStack(spacing: 0) {
+                // AI 营养师对话
+                Button {
+                    showingAgentChat = true
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("AI 营养师对话")
+                                .font(.system(.subheadline, design: .rounded))
+                                .foregroundStyle(.primary)
+
+                            Text("询问任何关于饮食、营养的问题")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                }
+                .buttonStyle(.plain)
+
+                Divider()
+                    .padding(.leading, 16)
+
+                // 成本报告
+                Button {
+                    showingCostReport = true
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("API 使用报告")
+                                .font(.system(.subheadline, design: .rounded))
+                                .foregroundStyle(.primary)
+
+                            Text("查看 AI 调用统计和成本")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                }
+                .buttonStyle(.plain)
+            }
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    // MARK: - 系统设置卡片
+
+    private var systemSettingsCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            sectionHeader("系统")
+
+            VStack(spacing: 0) {
+                // 关于
+                Button {} label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("关于 DietPilot")
+                                .font(.system(.subheadline, design: .rounded))
+                                .foregroundStyle(.primary)
+
+                            Text("版本 1.0.0")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
